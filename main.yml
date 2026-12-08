@@ -132,8 +132,8 @@
           community.general.mail:
             host: "{{ mail_host }}"
             port: "{{ mail_port | int }}"
-            username: "{{ mail_username }}"
-            password: "{{ mail_password }}"
+            username: "{{ mail_username | default(lookup('ansible.builtin.env', 'SMTP_USERNAME')) }}"
+            password: "{{ mail_password | default(lookup('ansible.builtin.env', 'SMTP_PASSWORD')) }}"
             from: "{{ mail_from }}"
             to: "{{ mail_to }}"
             subject: "Windows UAR - Final Compliance Report"
