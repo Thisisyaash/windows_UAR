@@ -125,42 +125,55 @@
         fail_msg: "SMTP settings are missing from the AAP template."
 
 
+
     - name: Send consolidated and per-VM UAR reports by email
-      community.general.mail:
-        host: "{{ lookup('ansible.builtin.env', 'SMTP_HOST') }}"
-        port: 587
-        username: "{{ lookup('ansible.builtin.env', 'SMTP_USERNAME') }}"
-        password: "{{ lookup('ansible.builtin.env', 'SMTP_PASSWORD') }}"
-        from: "{{ lookup('ansible.builtin.env', 'SMTP_FROM') }}"
-        to: >-
-          {{
-            lookup('ansible.builtin.env', 'SMTP_TO')
-            .split(',')
-            | map('trim')
-            | reject('equalto', '')
-            | list
-          }}
-        subject: "Windows UAR - Final Compliance Report"
-        body: |
-          Hello,
+      block:
+        - name: Send UAR reports through SMTP
+          community.general.mail:
+            host: "{{ mail_host }}"
+            port: "{{ mail_port | int }}"
+            username: "{{ mail_username }}"
+            password: "{{ mail_password }}"
+            from: "{{ mail_from }}"
+            to: "{{ mail_to }}"
+            subject: "Windows UAR - Final Compliance Report"
+            body: |
+              Hello,
 
-          The Windows User Access Review (UAR) process has completed.
+              The Windows User Access Review (UAR) process has completed.
 
-          Attached are:
-          - The consolidated UAR report for all VMs
-          - The individual UAR report for each VM
+              Attached are:
+              - The consolidated UAR report for all VMs
+              - The individual UAR report for each VM
 
-          Regards,
-          Windows UAR Automation
-        secure: starttls
-        subtype: plain
-        attach: >-
-          {{
-            (uar_report_files.files | map(attribute='path') | list)
-            + [uar_combined_report]
-          }}
-      register: uar_email_result
-      no_log: true
+              Regards,
+              Windows UAR Automation
+            secure: "{{ mail_secure }}"
+            subtype: plain
+            attach: >-
+              {{
+                (uar_report_files.files | map(attribute='path') | list)
+                + [uar_combined_report]
+              }}
+          register: uar_email_result
+          no_log: true
+
+      rescue:
+        - name: Display sanitized SMTP error
+          ansible.builtin.debug:
+            msg: >-
+              SMTP email failed.
+              Error:
+              {{
+                (ansible_failed_result.msg | default('No SMTP error message returned'))
+                | string
+                | replace(mail_password | default('___NO_PASSWORD___'), '[REDACTED]')
+                | replace(mail_username | default('___NO_USERNAME___'), '[REDACTED]')
+              }}
+
+        - name: Stop the workflow because email failed
+          ansible.builtin.fail:
+            msg: "UAR report generation succeeded, but SMTP email failed."
 
     - name: Display email submission status
       ansible.builtin.debug:
