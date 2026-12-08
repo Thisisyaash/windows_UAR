@@ -1,0 +1,34 @@
+vcenter_hostname: "192.168.85.15"
+vcenter_username: "{{ vault_vcenter_username }}"
+vcenter_password: "{{ vault_vcenter_password }}"
+vcenter_validate_certs: false
+
+vcenter_datacenter: "andheri-dc01"
+vcenter_vm_folder: "/andheri-dc01/vm"
+
+uar_report_directory: "{{ playbook_dir }}/reports"
+
+ansible_connection: winrm
+ansible_user: "{{ vault_windows_username }}"
+ansible_password: "{{ vault_windows_password }}"
+ansible_winrm_transport: ntlm
+ansible_winrm_scheme: http
+ansible_port: 5985
+
+uar_role_mapping:
+  Administrators: "Infrastructure Administrator"
+  Backup Operators: "Backup Administrator"
+  Remote Desktop Users: "Operational User"
+  Users: "Standard User"
+  Power Users: "Power User"
+
+uar_privileged_groups:
+  - Administrators
+  - Backup Operators
+
+uar_dormancy_thresholds:
+  - 30
+  - 60
+  - 90
+
+uar_report_date_format: "%Y-%m-%d"

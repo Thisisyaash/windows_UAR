@@ -1,0 +1,71 @@
+- name: Windows UAR Phase 1 - Local User Discovery
+  hosts: windows_targets
+  gather_facts: false
+
+  tasks:
+    - name: Collect local users and group memberships
+      ansible.windows.win_powershell:
+        script: |
+          $groupMemberships = @(
+              foreach ($group in Get-LocalGroup) {
+                  foreach ($member in (Get-LocalGroupMember -Group $group.Name -ErrorAction SilentlyContinue)) {
+                      [PSCustomObject]@{
+                          GroupName = $group.Name
+                          MemberName = $member.Name
+                          SID = if ($member.SID) { $member.SID.Value } else { $null }
+                      }
+                  }
+              }
+          )
+
+          $users = @(
+              foreach ($user in Get-LocalUser) {
+                  $sid = $user.SID.Value
+                  $memberships = @(
+                      $groupMemberships |
+                      Where-Object { $_.SID -eq $sid } |
+                      Select-Object -ExpandProperty GroupName -Unique
+                  )
+
+                  [PSCustomObject]@{
+                      Username = $user.Name
+                      FullName = $user.FullName
+                      Description = $user.Description
+                      Enabled = $user.Enabled
+                      LastLogon = if ($user.LastLogon) { $user.LastLogon.ToString("o") } else { $null }
+                      PasswordNeverExpires = $user.PasswordNeverExpires
+                      SID = $sid
+                      GroupMemberships = $memberships
+                  }
+              }
+          )
+
+          $Ansible.Result = [PSCustomObject]@{
+              ComputerName = $env:COMPUTERNAME
+              CollectionTime = (Get-Date).ToUniversalTime().ToString("o")
+              LocalUsers = $users
+              LocalGroupMemberships = $groupMemberships
+          }
+
+          $Ansible.Changed = $false
+      register: uar_discovery_result
+
+    - name: Create reports directory on the controller
+      ansible.builtin.file:
+        path: "{{ uar_report_directory }}"
+        state: directory
+      delegate_to: localhost
+      run_once: true
+
+    - name: Save local user inventory report
+      ansible.builtin.copy:
+        content: "{{ uar_discovery_result.result | to_nice_json }}"
+        dest: "{{ uar_report_directory }}/{{ inventory_hostname }}_user_inventory.json"
+      delegate_to: localhost
+
+    - name: Display discovery summary
+      ansible.builtin.debug:
+        msg:
+          - "Windows computer: {{ uar_discovery_result.result.ComputerName }}"
+          - "Local users discovered: {{ uar_discovery_result.result.LocalUsers | length }}"
+          - "Local group memberships discovered: {{ uar_discovery_result.result.LocalGroupMemberships | length }}"

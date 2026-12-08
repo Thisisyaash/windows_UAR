@@ -1,0 +1,69 @@
+
+- name: Windows UAR Phase 2 - Role Mapping
+  hosts: windows_targets
+  gather_facts: false
+
+  tasks:
+    - name: Check Phase 1 inventory report
+      ansible.builtin.stat:
+        path: "{{ uar_report_directory }}/{{ inventory_hostname }}_user_inventory.json"
+      delegate_to: localhost
+      register: phase1_report
+
+    - name: Validate Phase 1 report exists
+      ansible.builtin.assert:
+        that:
+          - phase1_report.stat.exists
+        fail_msg: "Phase 1 user inventory report was not found."
+
+    - name: Read Phase 1 user inventory
+      ansible.builtin.set_fact:
+        uar_phase1_data: "{{ lookup('file', uar_report_directory ~ '/' ~ inventory_hostname ~ '_user_inventory.json') | from_json }}"
+
+    - name: Initialize role mapping list
+      ansible.builtin.set_fact:
+        uar_role_mapping_users: []
+
+    - name: Map users to roles
+      ansible.builtin.set_fact:
+        uar_role_mapping_users: "{{ uar_role_mapping_users + [ {
+          'Username': item.Username,
+          'FullName': item.FullName,
+          'AccountStatus': 'Active' if item.Enabled else 'Disabled',
+          'GroupMemberships': item.GroupMemberships,
+          'AssignedRole': (
+            uar_role_mapping | dict2items
+            | selectattr('key', 'in', item.GroupMemberships)
+            | map(attribute='value')
+            | list
+            | join(', ')
+          ) or 'Unmapped',
+          'PrivilegeLevel': 'Privileged' if (item.GroupMemberships | intersect(uar_privileged_groups) | length > 0) else 'Standard',
+          'LastLogon': item.LastLogon,
+          'SID': item.SID
+        } ] }}"
+      loop: "{{ uar_phase1_data.LocalUsers }}"
+
+    - name: Generate role mapping report
+      ansible.builtin.set_fact:
+        uar_phase2_report:
+          ComputerName: "{{ uar_phase1_data.ComputerName }}"
+          ReportType: "Windows UAR Role Mapping"
+          Users: "{{ uar_role_mapping_users }}"
+          TotalUsers: "{{ uar_role_mapping_users | length }}"
+          PrivilegedUsers: "{{ uar_role_mapping_users | selectattr('PrivilegeLevel', 'equalto', 'Privileged') | list | length }}"
+          StandardUsers: "{{ uar_role_mapping_users | selectattr('PrivilegeLevel', 'equalto', 'Standard') | list | length }}"
+
+    - name: Save role mapping report
+      ansible.builtin.copy:
+        content: "{{ uar_phase2_report | to_nice_json }}"
+        dest: "{{ uar_report_directory }}/{{ inventory_hostname }}_role_mapping.json"
+      delegate_to: localhost
+
+    - name: Display role mapping summary
+      ansible.builtin.debug:
+        msg:
+          - "Computer: {{ uar_phase2_report.ComputerName }}"
+          - "Total users mapped: {{ uar_phase2_report.TotalUsers }}"
+          - "Privileged users: {{ uar_phase2_report.PrivilegedUsers }}"
+          - "Standard users: {{ uar_phase2_report.StandardUsers }}"

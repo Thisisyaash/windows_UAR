@@ -1,0 +1,11 @@
+
+all:
+  children:
+    windows_targets:
+      hosts:
+
+        Win-jump-serve:
+          ansible_host: 192.168.85.111
+
+        ca-rdp:                        # VM name in vCenter
+          ansible_host: 192.168.85.120

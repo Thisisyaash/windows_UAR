@@ -1,0 +1,99 @@
+
+---
+- name: Windows UAR Phase 3 - Account Status Validation
+  hosts: windows_targets
+  gather_facts: false
+
+  tasks:
+    - name: Collect Windows account status
+      ansible.windows.win_powershell:
+        script: |
+          $accounts = Get-LocalUser
+          $windowsAccounts = Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True"
+          $currentTime = Get-Date
+
+          $results = foreach ($user in $accounts) {
+              $windowsAccount = $windowsAccounts | Where-Object { $_.Name -eq $user.Name }
+              $lastLogon = $user.LastLogon
+              $daysInactive = $null
+
+              if ($null -ne $lastLogon) {
+                  $daysInactive = [math]::Floor(($currentTime - $lastLogon).TotalDays)
+              }
+
+              if (-not $user.Enabled) {
+                  $accountStatus = "Disabled"
+              }
+              elseif ($windowsAccount.Lockout) {
+                  $accountStatus = "Locked"
+              }
+              elseif ($null -eq $lastLogon) {
+                  $accountStatus = "NeverLoggedOn"
+              }
+              elseif ($daysInactive -ge 30) {
+                  $accountStatus = "Inactive"
+              }
+              else {
+                  $accountStatus = "Active"
+              }
+
+              if ($null -eq $lastLogon) {
+                  $dormancyCategory = "Unknown"
+              }
+              elseif ($daysInactive -ge 90) {
+                  $dormancyCategory = "Dormant90Plus"
+              }
+              elseif ($daysInactive -ge 60) {
+                  $dormancyCategory = "Dormant60Plus"
+              }
+              elseif ($daysInactive -ge 30) {
+                  $dormancyCategory = "Dormant30Plus"
+              }
+              else {
+                  $dormancyCategory = "RecentlyActive"
+              }
+
+              [PSCustomObject]@{
+                  Name = $user.Name
+                  Enabled = $user.Enabled
+                  Lockout = $windowsAccount.Lockout
+                  AccountStatus = $accountStatus
+                  LastLogon = if ($null -ne $lastLogon) { $lastLogon.ToString("yyyy-MM-dd HH:mm:ss") } else { $null }
+                  DaysInactive = $daysInactive
+                  DormancyCategory = $dormancyCategory
+                  PasswordNeverExpires = $user.PasswordNeverExpires
+                  PasswordExpires = if ($null -ne $user.PasswordExpires) { $user.PasswordExpires.ToString("yyyy-MM-dd HH:mm:ss") } else { $null }
+                  TimestampSource = "Windows"
+              }
+          }
+
+          $result = [PSCustomObject]@{
+              ComputerName = $env:COMPUTERNAME
+              CollectionTime = $currentTime.ToString("yyyy-MM-dd HH:mm:ss")
+              TestMode = $false
+              Accounts = @($results)
+          }
+
+          $Ansible.Result = $result | ConvertTo-Json -Depth 5
+      register: account_collection
+
+    - name: Save account status report
+      ansible.builtin.copy:
+        content: "{{ account_collection.result }}"
+        dest: "{{ uar_report_directory }}/{{ inventory_hostname }}_account_status.json"
+      delegate_to: localhost
+
+    - name: Display account status summary
+      ansible.builtin.debug:
+        msg:
+          - "Computer: {{ account_collection.result | from_json | json_query('ComputerName') }}"
+          - "Test mode: False"
+          - "Total accounts: {{ (account_collection.result | from_json).Accounts | length }}"
+          - "Active: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'Active') | list | length }}"
+          - "Disabled: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'Disabled') | list | length }}"
+          - "Locked: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'Locked') | list | length }}"
+          - "Inactive: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'Inactive') | list | length }}"
+          - "Never logged on: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'NeverLoggedOn') | list | length }}"
+          - "Dormant 30-59 days: {{ (account_collection.result | from_json).Accounts | selectattr('DormancyCategory', 'equalto', 'Dormant30Plus') | list | length }}"
+          - "Dormant 60-89 days: {{ (account_collection.result | from_json).Accounts | selectattr('DormancyCategory', 'equalto', 'Dormant60Plus') | list | length }}"
+          - "Dormant 90+ days: {{ (account_collection.result | from_json).Accounts | selectattr('DormancyCategory', 'equalto', 'Dormant90Plus') | list | length }}"

@@ -1,0 +1,6 @@
+reports/
+*.vault
+vault_password.txt
+.env
+__pycache__/
+*.pycgroup_vars/all/credentials.yml
