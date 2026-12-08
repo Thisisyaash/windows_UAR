@@ -110,11 +110,12 @@
       ansible.builtin.debug:
         msg: "{{ uar_combined_csv.stdout_lines }}"
 
-    # SMTP values are injected securely by an AAP Custom Credential.
-    # Configure these environment variables in the credential:
-    # SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM, SMTP_TO
-    
-    - name: Verify SMTP configuration is available
+    # SMTP settings mail_host, mail_port, mail_secure, mail_from, and mail_to
+    # are provided by the Job Template Extra Variables.
+    # SMTP username/password are provided by the smtp_user_pass credential
+    # as Ansible extra variables: smtp_user and smtp_password.
+
+    - name: Verify SMTP configuration and credential are available
       ansible.builtin.assert:
         that:
           - mail_host is defined
@@ -122,9 +123,14 @@
           - mail_secure is defined
           - mail_from is defined
           - mail_to is defined
-        fail_msg: "SMTP settings are missing from the AAP template."
-
-
+          - smtp_user is defined
+          - smtp_password is defined
+          - (smtp_user | string | length) > 0
+          - (smtp_password | string | length) > 0
+        fail_msg: >-
+          SMTP settings or login credentials are missing.
+          Check the Job Template Extra Variables and attach the smtp_user_pass
+          credential that provides smtp_user and smtp_password.
 
     - name: Send consolidated and per-VM UAR reports by email
       block:
@@ -132,8 +138,8 @@
           community.general.mail:
             host: "{{ mail_host }}"
             port: "{{ mail_port | int }}"
-            username: "{{ mail_username | default(lookup('ansible.builtin.env', 'SMTP_USERNAME')) }}"
-            password: "{{ mail_password | default(lookup('ansible.builtin.env', 'SMTP_PASSWORD')) }}"
+            username: "{{ smtp_user }}"
+            password: "{{ smtp_password }}"
             from: "{{ mail_from }}"
             to: "{{ mail_to }}"
             subject: "Windows UAR - Final Compliance Report"
@@ -167,8 +173,8 @@
               {{
                 (ansible_failed_result.msg | default('No SMTP error message returned'))
                 | string
-                | replace(mail_password | default('___NO_PASSWORD___'), '[REDACTED]')
-                | replace(mail_username | default('___NO_USERNAME___'), '[REDACTED]')
+                | replace(smtp_password | default('___NO_PASSWORD___'), '[REDACTED]')
+                | replace(smtp_user | default('___NO_USERNAME___'), '[REDACTED]')
               }}
 
         - name: Stop the workflow because email failed
