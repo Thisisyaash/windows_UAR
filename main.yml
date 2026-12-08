@@ -113,17 +113,17 @@
     # SMTP values are injected securely by an AAP Custom Credential.
     # Configure these environment variables in the credential:
     # SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM, SMTP_TO
+    
     - name: Verify SMTP configuration is available
       ansible.builtin.assert:
         that:
-          - lookup('ansible.builtin.env', 'SMTP_HOST') | length > 0
-          - lookup('ansible.builtin.env', 'SMTP_USERNAME') | length > 0
-          - lookup('ansible.builtin.env', 'SMTP_PASSWORD') | length > 0
-          - lookup('ansible.builtin.env', 'SMTP_FROM') | length > 0
-          - lookup('ansible.builtin.env', 'SMTP_TO') | length > 0
-        fail_msg: >-
-          SMTP configuration is missing. Attach the SMTP custom credential
-          to this AAP Job Template and configure its environment variables.
+          - mail_host is defined
+          - mail_port is defined
+          - mail_secure is defined
+          - mail_from is defined
+          - mail_to is defined
+        fail_msg: "SMTP settings are missing from the AAP template."
+
 
     - name: Send consolidated and per-VM UAR reports by email
       community.general.mail:
