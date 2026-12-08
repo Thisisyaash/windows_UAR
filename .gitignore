@@ -1,6 +1,14 @@
+
 reports/
 *.vault
 vault_password.txt
 .env
 __pycache__/
 *.pycgroup_vars/all/credentials.yml
+reports/
+*.vault
+vault_password.txt
+.env
+__pycache__/
+*.pycgroup_vars/all/credentials.yml
+>>>>>>> ab2d294d43069739b45122ddad917c45b9d9f3e5
