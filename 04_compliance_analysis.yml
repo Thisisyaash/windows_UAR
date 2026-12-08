@@ -4,9 +4,8 @@
   gather_facts: false
 
   vars:
-
-    phase1_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_user_inventory.json"
-    phase3_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_account_status.json"
+    uar_phase1_report_path: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_user_inventory.json"
+    uar_phase3_report_path: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_account_status.json"
     final_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_uar_final_report.csv"
 
     uar_role_mapping:
@@ -21,14 +20,48 @@
       - Backup Operators
 
   tasks:
+    - name: Check Phase 1 inventory report exists
+      ansible.builtin.stat:
+        path: "{{ uar_phase1_report_path }}"
+      delegate_to: localhost
+      register: uar_phase1_report_stat
+
+    - name: Check Phase 3 account status report exists
+      ansible.builtin.stat:
+        path: "{{ uar_phase3_report_path }}"
+      delegate_to: localhost
+      register: uar_phase3_report_stat
+
+    - name: Stop if report files are missing
+      ansible.builtin.fail:
+        msg: >-
+          Report file missing. Phase 1 path:
+          {{ uar_phase1_report_path }}.
+          Phase 3 path: {{ uar_phase3_report_path }}.
+      when:
+        - not uar_phase1_report_stat.stat.exists or
+          not uar_phase3_report_stat.stat.exists
+
     - name: Load Phase 1 user inventory
       ansible.builtin.set_fact:
-        user_inventory: "{{ lookup('file', phase1_report) | from_json }}"
+        user_inventory: >-
+          {{
+            lookup(
+              'ansible.builtin.file',
+              uar_phase1_report_path | string
+            ) | from_json
+          }}
 
     - name: Load Phase 3 account status
       ansible.builtin.set_fact:
-        account_status: "{{ lookup('file', phase3_report) | from_json }}"
-
+        account_status: >-
+          {{
+            lookup(
+              'ansible.builtin.file',
+              uar_phase3_report_path | string
+            ) | from_json
+          }}
+          
     - name: Generate consolidated UAR table
       ansible.builtin.copy:
         dest: "{{ final_report }}"
