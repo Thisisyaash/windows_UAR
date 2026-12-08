@@ -23,6 +23,12 @@
     uar_reports_dir: "{{ playbook_dir }}/reports"
     uar_combined_report: "{{ playbook_dir }}/reports/UAR_All_VMs.csv"
 
+    # Convert AAP inventory IP-based report filenames to readable VM aliases.
+    # Add another IP-to-name entry here when a new VM is onboarded.
+    uar_vm_name_map:
+      "192.168.85.111": "Win-jump-serve"
+      "192.168.85.120": "ca-rdp"
+
   tasks:
     - name: Find per-VM final UAR CSV reports
       ansible.builtin.find:
@@ -47,6 +53,7 @@
 
         reports_dir = {{ uar_reports_dir | to_json }}
         combined_file = {{ uar_combined_report | to_json }}
+        vm_name_map = {{ uar_vm_name_map | to_json }}
 
         report_files = sorted(
             glob.glob(os.path.join(reports_dir, "*_uar_final_report.csv"))
@@ -62,9 +69,10 @@
             writer = None
 
             for report_file in report_files:
-                vm_name = os.path.basename(report_file).replace(
+                vm_key = os.path.basename(report_file).replace(
                     "_uar_final_report.csv", ""
                 )
+                vm_name = vm_name_map.get(vm_key, vm_key)
 
                 with open(report_file, "r", newline="", encoding="utf-8-sig") as source:
                     reader = csv.DictReader(source)
@@ -76,6 +84,12 @@
                         fieldnames = ["VM Name"] + reader.fieldnames
                         writer = csv.DictWriter(output, fieldnames=fieldnames)
                         writer.writeheader()
+
+                    # Add a visual separator row before each VM's data block.
+                    # This makes the CSV easier to scan in Excel.
+                    separator_row = {column: "" for column in fieldnames}
+                    separator_row["VM Name"] = f"---------------- {vm_name} ----------------"
+                    writer.writerow(separator_row)
 
                     for row in reader:
                         row_with_vm = {"VM Name": vm_name}
@@ -148,19 +162,15 @@
 
               The Windows User Access Review (UAR) process has completed.
 
-              Attached are:
-              - The consolidated UAR report for all VMs
-              - The individual UAR report for each VM
+              Please find attached the consolidated UAR report for all VMs.
 
               Regards,
               Windows UAR Automation
             secure: "{{ mail_secure }}"
             subtype: plain
-            attach: >-
-              {{
-                (uar_report_files.files | map(attribute='path') | list)
-                + [uar_combined_report]
-              }}
+            # Attach only the consolidated final report.
+            attach:
+              - "{{ uar_combined_report }}"
           register: uar_email_result
           no_log: true
 
