@@ -44,68 +44,74 @@
       when: uar_report_files.matched | int == 0
 
     - name: Combine per-VM reports into one CSV with VM Name column
-      ansible.builtin.shell: |
-        python3 - <<'PY'
-        import csv
-        import glob
-        import os
-        import sys
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import csv
+            import glob
+            import json
+            import os
+            import sys
 
-        reports_dir = {{ uar_reports_dir | to_json }}
-        combined_file = {{ uar_combined_report | to_json }}
-        vm_name_map = {{ uar_vm_name_map | to_json }}
+            reports_dir = os.environ["UAR_REPORTS_DIR"]
+            combined_file = os.environ["UAR_COMBINED_REPORT"]
+            vm_name_map = json.loads(os.environ["UAR_VM_NAME_MAP"])
 
-        report_files = sorted(
-            glob.glob(os.path.join(reports_dir, "*_uar_final_report.csv"))
-        )
+            report_files = sorted(
+                glob.glob(os.path.join(reports_dir, "*_uar_final_report.csv"))
+            )
 
-        if not report_files:
-            print("ERROR: No final UAR reports found.")
-            sys.exit(1)
+            if not report_files:
+                print("ERROR: No final UAR reports found.")
+                sys.exit(1)
 
-        os.makedirs(os.path.dirname(combined_file), exist_ok=True)
+            os.makedirs(os.path.dirname(combined_file), exist_ok=True)
 
-        with open(combined_file, "w", newline="", encoding="utf-8-sig") as output:
-            writer = None
+            with open(combined_file, "w", newline="", encoding="utf-8-sig") as output:
+                writer = None
 
-            for report_file in report_files:
-                vm_key = os.path.basename(report_file).replace(
-                    "_uar_final_report.csv", ""
-                )
-                vm_name = vm_name_map.get(vm_key, vm_key)
+                for report_file in report_files:
+                    vm_key = os.path.basename(report_file).replace(
+                        "_uar_final_report.csv", ""
+                    )
+                    vm_name = vm_name_map.get(vm_key, vm_key)
 
-                with open(report_file, "r", newline="", encoding="utf-8-sig") as source:
-                    reader = csv.DictReader(source)
+                    with open(report_file, "r", newline="", encoding="utf-8-sig") as source:
+                        reader = csv.DictReader(source)
 
-                    if not reader.fieldnames:
-                        continue
+                        if not reader.fieldnames:
+                            continue
 
-                    if writer is None:
-                        fieldnames = ["VM Name"] + reader.fieldnames
-                        writer = csv.DictWriter(output, fieldnames=fieldnames)
-                        writer.writeheader()
+                        if writer is None:
+                            fieldnames = ["VM Name"] + reader.fieldnames
+                            writer = csv.DictWriter(output, fieldnames=fieldnames)
+                            writer.writeheader()
 
-                    # Add a visual separator row before each VM's data block.
-                    # This makes the CSV easier to scan in Excel.
-                    separator_row = {column: "" for column in fieldnames}
-                    separator_row["VM Name"] = f"---------------- {vm_name} ----------------"
-                    writer.writerow(separator_row)
+                        separator_row = {column: "" for column in fieldnames}
+                        separator_row["VM Name"] = (
+                            f"---------------- {vm_name} ----------------"
+                        )
+                        writer.writerow(separator_row)
 
-                    for row in reader:
-                        row_with_vm = {"VM Name": vm_name}
-                        row_with_vm.update(row)
-                        writer.writerow(row_with_vm)
+                        for row in reader:
+                            row_with_vm = {"VM Name": vm_name}
+                            row_with_vm.update(row)
+                            writer.writerow(row_with_vm)
 
-        if writer is None:
-            print("ERROR: Reports contained no CSV headers.")
-            sys.exit(1)
+            if writer is None:
+                print("ERROR: Reports contained no CSV headers.")
+                sys.exit(1)
 
-        print("Combined report created:", combined_file)
-        print("Per-VM reports included:", len(report_files))
-        PY
+            print("Combined report created:", combined_file)
+            print("Per-VM reports included:", len(report_files))
       args:
         chdir: "{{ playbook_dir }}"
-        executable: /bin/bash
+      environment:
+        UAR_REPORTS_DIR: "{{ uar_reports_dir }}"
+        UAR_COMBINED_REPORT: "{{ uar_combined_report }}"
+        UAR_VM_NAME_MAP: "{{ uar_vm_name_map | to_json }}"
       changed_when: true
 
     - name: Display combined report location
