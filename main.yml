@@ -1,0 +1,112 @@
+---
+# AAP entry-point playbook for the Windows UAR workflow.
+# Add this file to the root of your AAP Git project.
+# AAP supplies the inventory; do not pass inventory.yml with -i here.
+
+- name: Phase 1 - User Discovery
+  ansible.builtin.import_playbook: 01_user_discovery.yml
+
+- name: Phase 2 - Role Mapping
+  ansible.builtin.import_playbook: 02_role_mapping.yml
+
+- name: Phase 3 - Account Status Validation
+  ansible.builtin.import_playbook: 03_account_status_validation.yml
+
+- name: Phase 4 - Compliance Analysis
+  ansible.builtin.import_playbook: 04_compliance_analysis.yml
+
+- name: Combine and display UAR reports
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    uar_reports_dir: "{{ playbook_dir }}/reports"
+    uar_combined_report: "{{ playbook_dir }}/reports/UAR_All_VMs.csv"
+
+  tasks:
+    - name: Find per-VM final UAR CSV reports
+      ansible.builtin.find:
+        paths: "{{ uar_reports_dir }}"
+        patterns: "*_uar_final_report.csv"
+        file_type: file
+        recurse: false
+      register: uar_report_files
+
+    - name: Stop if no per-VM final reports were generated
+      ansible.builtin.fail:
+        msg: "No per-VM final UAR reports found in {{ uar_reports_dir }}"
+      when: uar_report_files.matched | int == 0
+
+    - name: Combine per-VM reports into one CSV with VM Name column
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import csv
+        import glob
+        import os
+        import sys
+
+        reports_dir = {{ uar_reports_dir | to_json }}
+        combined_file = {{ uar_combined_report | to_json }}
+
+        report_files = sorted(
+            glob.glob(os.path.join(reports_dir, "*_uar_final_report.csv"))
+        )
+
+        if not report_files:
+            print("ERROR: No final UAR reports found.")
+            sys.exit(1)
+
+        os.makedirs(os.path.dirname(combined_file), exist_ok=True)
+
+        with open(combined_file, "w", newline="", encoding="utf-8-sig") as output:
+            writer = None
+
+            for report_file in report_files:
+                vm_name = os.path.basename(report_file).replace(
+                    "_uar_final_report.csv", ""
+                )
+
+                with open(report_file, "r", newline="", encoding="utf-8-sig") as source:
+                    reader = csv.DictReader(source)
+
+                    if not reader.fieldnames:
+                        continue
+
+                    if writer is None:
+                        fieldnames = ["VM Name"] + reader.fieldnames
+                        writer = csv.DictWriter(output, fieldnames=fieldnames)
+                        writer.writeheader()
+
+                    for row in reader:
+                        row_with_vm = {"VM Name": vm_name}
+                        row_with_vm.update(row)
+                        writer.writerow(row_with_vm)
+
+        if writer is None:
+            print("ERROR: Reports contained no CSV headers.")
+            sys.exit(1)
+
+        print("Combined report created:", combined_file)
+        print("Per-VM reports included:", len(report_files))
+        PY
+      args:
+        chdir: "{{ playbook_dir }}"
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Display combined report location
+      ansible.builtin.debug:
+        msg: "Combined UAR report: {{ uar_combined_report }}"
+
+    - name: Read combined CSV for display in AAP job output
+      ansible.builtin.command:
+        argv:
+          - cat
+          - "{{ uar_combined_report }}"
+      register: uar_combined_csv
+      changed_when: false
+
+    - name: Display combined UAR report in job output
+      ansible.builtin.debug:
+        msg: "{{ uar_combined_csv.stdout_lines }}"
