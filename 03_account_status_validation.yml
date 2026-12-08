@@ -86,7 +86,7 @@
     - name: Display account status summary
       ansible.builtin.debug:
         msg:
-          - "Computer: {{ account_collection.result | from_json).ComputerName }}"
+          - "Computer: {{ (account_collection.result | from_json).ComputerName }}"
           - "Test mode: False"
           - "Total accounts: {{ (account_collection.result | from_json).Accounts | length }}"
           - "Active: {{ (account_collection.result | from_json).Accounts | selectattr('AccountStatus', 'equalto', 'Active') | list | length }}"
