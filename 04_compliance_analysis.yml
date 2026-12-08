@@ -1,0 +1,83 @@
+---
+- name: Windows UAR Phase 4 - Final Compliance Report
+  hosts: windows_targets
+  gather_facts: false
+
+  vars:
+
+    phase1_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_user_inventory.json"
+    phase3_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_account_status.json"
+    final_report: "{{ playbook_dir }}/reports/{{ inventory_hostname }}_uar_final_report.csv"
+
+    uar_role_mapping:
+      Administrators: "Infrastructure Administrator"
+      Backup Operators: "Backup Administrator"
+      Remote Desktop Users: "Operational User"
+      Users: "Standard User"
+      Power Users: "Power User"
+
+    uar_privileged_groups:
+      - Administrators
+      - Backup Operators
+
+  tasks:
+    - name: Load Phase 1 user inventory
+      ansible.builtin.set_fact:
+        user_inventory: "{{ lookup('file', phase1_report) | from_json }}"
+
+    - name: Load Phase 3 account status
+      ansible.builtin.set_fact:
+        account_status: "{{ lookup('file', phase3_report) | from_json }}"
+
+    - name: Generate consolidated UAR table
+      ansible.builtin.copy:
+        dest: "{{ final_report }}"
+        content: |
+          "User ID","User Name","Role","Access Level","Status","Last Logon","Compliance Status"
+          {% for account in account_status.Accounts | default([]) %}
+          {% set local_user = (user_inventory.LocalUsers | selectattr('Username', 'equalto', account.Name) | list | first) | default({}) %}
+          {% set ns = namespace(groups=[], role='Unmapped', role_set=false) %}
+          {% for membership in user_inventory.LocalGroupMemberships | default([]) %}
+          {% if (membership.SID | default('')) == (local_user.SID | default('')) or (membership.MemberName | default('') | lower | regex_replace('^.*\\\\', '')) == (account.Name | lower) %}
+          {% set ns.groups = ns.groups + [membership.GroupName] %}
+          {% endif %}
+          {% endfor %}
+          {% for group in uar_privileged_groups + ns.groups %}
+          {% if group in uar_role_mapping and not ns.role_set %}
+          {% set ns.role = uar_role_mapping[group] %}
+          {% set ns.role_set = true %}
+          {% endif %}
+          {% endfor %}
+          {% set privileged = (ns.groups | intersect(uar_privileged_groups) | length) > 0 %}
+          {% set access = 'Privileged' if privileged else 'Standard' %}
+          {% set status = account.AccountStatus %}
+          {% if account.DormancyCategory == 'Dormant90Plus' %}
+          {% set status = 'Inactive >90 Days' %}
+          {% elif account.DormancyCategory == 'Dormant60Plus' %}
+          {% set status = 'Inactive 60-89 Days' %}
+          {% elif account.DormancyCategory == 'Dormant30Plus' %}
+          {% set status = 'Inactive 30-59 Days' %}
+          {% endif %}
+          {% set compliance = 'Compliant' %}
+          {% if privileged and (account.AccountStatus == 'Disabled' or account.DormancyCategory == 'Dormant90Plus') %}
+          {% set compliance = 'High Risk' %}
+          {% elif account.AccountStatus == 'Disabled' %}
+          {% set compliance = 'Non-Compliant' %}
+          {% elif account.AccountStatus in ['Locked', 'NeverLoggedOn'] or account.DormancyCategory in ['Dormant30Plus', 'Dormant60Plus', 'Dormant90Plus'] %}
+          {% set compliance = 'Review Required' %}
+          {% elif account.Name | lower is search('service|svc|shared|common|generic') %}
+          {% set compliance = 'Review Required' %}
+          {% endif %}
+          {{ (local_user.SID | default(account.Name)) | to_json }},{{ (local_user.FullName | default('') if local_user.FullName | default('') else account.Name) | to_json }},{{ ns.role | to_json }},{{ access | to_json }},{{ status | to_json }},{{ (account.LastLogon if account.LastLogon else 'N/A') | to_json }},{{ compliance | to_json }}
+          {% endfor %}
+
+      delegate_to: localhost
+      register: report_generation
+
+    - name: Display final UAR report details
+      ansible.builtin.debug:
+        msg:
+          - "Computer: {{ account_status.ComputerName }}"
+          - "Total accounts: {{ account_status.Accounts | length }}"
+          - "Report generated: {{ final_report }}"
+
